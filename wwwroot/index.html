@@ -1,0 +1,233 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8" />
+	<title>Code Effects ASP.NET Data Filtering Demo</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<script type="module" src="codeeffects.editor.js"></script>
+	<link rel="stylesheet" href="/codeeffects.common.css" />
+	<link rel="stylesheet" href="/codeeffects.light.css" />
+
+	<style>
+		table.records {
+			width: 100%;
+			border: 0;
+		}
+
+			table.records td {
+				padding: 4px 8px;
+				border-bottom: 1px solid #b4b4b4;
+				cursor: default;
+			}
+
+				table.records td.header {
+					background-color: #a5a5a5;
+					color: #fff;
+				}
+
+			table.records tr:hover {
+				background-color: lightyellow;
+			}
+	</style>
+</head>
+<body style="font-family: Arial,'Lucida Sans', 'Lucida Sans Regular', sans-serif; font-size:16px;">
+	<div style="width: 60%; margin: 50px auto 30px;">
+		<div id="divEditor" style="margin-top:60px;"></div>
+		<div style="margin-top: 10px;text-align:right;"><input type="button" id="btnSearch" value="Search" style="width:20%" /></div>
+
+		<div id="divInfo" style="margin:20px 0 0;color:red;">&nbsp;</div>
+		<div id="divGrid" style="margin:20px 0 0;"></div>
+	</div>
+
+	<script type="text/javascript">
+
+		// Declare editor as a global var
+		var editor = null;
+
+		// Returns client settings for the editor
+		async function settings()
+		{
+			const res = await fetch('/api/settings', { headers: { 'Accept': 'application/json' } });
+			const data = await res.json();
+
+			// Init the editor
+			editor = $rule.init(
+				{
+					id: "divEditor",
+					showHelpString: true,
+					showToolBar: true,
+					globalData: data.globalData,
+					editorData: data.editorData,
+					saveRuleCallback: save,
+					loadRuleCallback: load,
+					deleteRuleCallback: remove,
+					notifyCallback: info
+				});
+
+			document.getElementById("btnSearch").onclick = function (e)
+			{
+				// Disable the Search button during the evaluation
+				this.value = "Working...";
+				this.disabled = true;
+
+				search();
+			};
+		};
+
+		// Loads the filter by its ID from the server
+		// The ID is supplied by the editor
+		async function load(filterId)
+		{
+			const res = await fetch(`/api/load/${encodeURIComponent(filterId)}`);
+			const data = await res.json();
+			editor.loadRule(data);
+		};
+
+		// Saves the filter currently displayed in the filter area
+		async function save()
+		{
+			const res = await fetch('/api/save', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(editor.extract())
+			});
+
+			const data = await res.json();
+
+			if (data.isFilterEmpty)
+			{
+				info("The filter is empty");
+			}
+			else if (!data.isFilterValid)
+			{
+				editor.loadInvalids(data.clientInvalidData);
+				info("&nbsp;");
+			}
+			else
+			{
+				// The server returns the new filter ID using the Output property.
+				// You are free to use any value for that. The editor needs this ID.
+				editor.saved(data.output);
+
+				info("The filter was saved successfully");
+			}
+		};
+
+		// Deletes the filter currently displayed in the filter area
+		async function remove(filterId)
+		{
+			const res = await fetch('/api/delete', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(filterId)
+			});
+
+			// Let the editor know that this filter is deleted and clear the filter area
+			editor.deleted(editor.getRuleId());
+			editor.clear();
+
+			info("The filter was deleted successfully");
+		};
+
+		// Calls the Search endpoint using the filter
+		// currently displayed in the filter area and displays
+		// records returned by the server
+		async function search()
+		{
+			info("Engine Free edition: 5 seconds delay...");
+
+			const ev = await fetch('/api/search', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(editor.extract()) // Pass the filter
+			});
+
+			// Reset the Search button
+			var b = document.getElementById("btnSearch");
+			b.value = "Search";
+			b.disabled = false;
+
+			const res = await ev.json();
+
+			if (res.isFilterEmpty)
+			{
+				clear();
+				info("The filter is empty");
+			}
+			else if (!res.isFilterValid)
+			{
+				editor.loadInvalids(res.clientInvalidData);
+				info("The filter is invalid");
+			}
+			else
+			{
+				if (res.records.length < 1)
+				{
+					clear();
+					info("The filter returned no recods");
+				}
+				else
+				{
+					var tbl = document.createElement("TABLE"), row, cell; // Reusing rows and cells
+
+					tbl.classList.add("records");
+					row = tbl.insertRow(-1);
+
+					const columns =
+						[
+							{ field: "customerID", label: "ID" },
+							{ field: "firstName", label: "First Name" },
+							{ field: "lastName", label: "Last Name" },
+							{ field: "companyName", label: "Company" },
+							{ field: "email", label: "Email Address" },
+							{ field: "cellPhone", label: "Cell Phone" },
+							{ field: "billingStreet", label: "Billing Street" },
+							{ field: "billingCity", label: "Billing City" },
+							{ field: "billingState", label: "Billing State" }
+						];
+
+					row = tbl.insertRow(-1);
+
+					// Headers
+					for (const col of columns)
+					{
+						cell = row.insertCell(-1);
+						cell.className = "header";
+						cell.innerHTML = col.label;
+					}
+
+					// Records
+					for (const rec of res.records)
+					{
+						row = tbl.insertRow(-1);
+
+						for (const col of columns)
+						{
+							cell = row.insertCell(-1);
+							cell.innerHTML = rec[col.field];
+						}
+					}
+
+					clear().appendChild(tbl);
+					info("Records: " + res.records.length);
+				}
+			}
+		};
+
+		function info(message)
+		{
+			document.getElementById("divInfo").innerHTML = message;
+		};
+
+		function clear()
+		{
+			var div = document.getElementById("divGrid");
+			div.innerHTML = "";
+			return div;
+		};
+
+		settings(); // Start the whole thing on page load
+
+	</script>
+</body>
+</html>
